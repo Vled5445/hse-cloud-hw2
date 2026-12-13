@@ -1,0 +1,75 @@
+- hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - wait_for_connection:
+        timeout: 240
+    - command: cloud-init status --wait
+      changed_when: false
+      register: cloud
+      failed_when: cloud.rc not in [0,2]
+- hosts: db
+  become: true
+  gather_facts: false
+  tasks:
+    - apt:
+        name: docker.io
+        update_cache: true
+        cache_valid_time: 3600
+    - systemd_service: {name: docker, state: started, enabled: true}
+    - shell: |
+        docker inspect clickhouse-server >/dev/null 2>&1 || docker run -d --restart unless-stopped --name clickhouse-server --ulimit nofile=262144:262144 -p 10.72.1.10:8123:8123 -v /srv/logbroker_clickhouse_database:/var/lib/clickhouse -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server:25.8
+    - command: docker exec clickhouse-server clickhouse-client -q "CREATE TABLE IF NOT EXISTS default.kek (a Int32, b String) ENGINE=MergeTree PRIMARY KEY a ORDER BY a"
+      register: ddl
+      retries: 40
+      delay: 3
+      until: ddl.rc == 0
+- hosts: apps
+  become: true
+  gather_facts: false
+  tasks:
+    - copy:
+        src: broker.py
+        dest: /opt/broker.py
+        mode: '0644'
+      register: app
+    - copy:
+        dest: /etc/systemd/system/logbroker.service
+        content: |
+          [Unit]
+          After=network-online.target
+          [Service]
+          ExecStart=/usr/bin/python3 -u /opt/broker.py
+          DynamicUser=yes
+          StateDirectory=logbroker
+          Restart=always
+          TimeoutStopSec=40
+          [Install]
+          WantedBy=multi-user.target
+      register: unit
+    - systemd_service:
+        name: logbroker
+        daemon_reload: true
+        enabled: true
+        state: "{{ 'restarted' if app.changed or unit.changed else 'started' }}"
+    - uri:
+        url: http://127.0.0.1:8080/healthcheck
+      register: health
+      retries: 15
+      delay: 2
+      until: health.status == 200
+- hosts: nginx
+  become: true
+  gather_facts: false
+  tasks:
+    - apt:
+        name: nginx
+        update_cache: true
+        cache_valid_time: 3600
+    - template:
+        src: nginx.j2
+        dest: /etc/nginx/sites-available/default
+    - command: nginx -t
+      changed_when: false
+    - systemd_service: {name: nginx, state: reloaded, enabled: true}
+

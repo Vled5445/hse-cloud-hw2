@@ -1,0 +1,16 @@
+.terraform/
+.venv/
+*.tfstate*
+*.tfvars
+*.tfplan
+*.log
+hw2key*
+inventory.yml
+ssh.conf
+known*
+lb
+__pycache__/
+env.sh
+assignment.txt
+.tools/
+scale.tfplan

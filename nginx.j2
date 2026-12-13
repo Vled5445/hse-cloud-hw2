@@ -1,0 +1,13 @@
+upstream brokers {
+{% for name in groups['apps'] %}
+    server {{ hostvars[name].ansible_host }}:8080 max_fails=1 fail_timeout=5s;
+{% endfor %}
+}
+server {
+    listen 80 default_server;
+    location / {
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_pass http://brokers;
+    }
+}
